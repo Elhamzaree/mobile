@@ -1,0 +1,1 @@
+- [Mobile app architecture](mobile-arch.md) — Expo app reuses Express backend; socket.io at /api/socket.io path; JWT via AsyncStorage+setAuthTokenGetter; no Supabase added yet.

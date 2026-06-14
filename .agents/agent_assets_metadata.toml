@@ -1,5 +1,10 @@
 uploads = []
-generated = []
+
+[[generated]]
+id = "ANoTSJivVaU8M7Plj0MKX"
+uri = "file://artifacts/mobile/assets/images/icon.png"
+type = "image"
+title = "elhamchat app icon"
 
 [[outputs]]
 id = "yKOb1bOCnyHbAZHvAzWPh"
