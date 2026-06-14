@@ -155,16 +155,17 @@ export default function ChatScreen() {
   useEffect(() => {
     if (!socket) return;
 
-    function onNewMessage(msg: Message & { receiverId?: number }) {
+    // Backend emits: { message: formattedMessage }
+    function onNewMessage(payload: { message: Message & { receiverId?: number } } | (Message & { receiverId?: number })) {
+      const msg = "message" in payload && payload.message ? payload.message : payload as Message & { receiverId?: number };
       const isRelevant =
         msg.senderId === fId ||
         (msg.senderId === user?.id && msg.receiverId === fId);
       if (isRelevant) {
         insertMessage(apiMsgToLocal(msg, fId));
         setMessages((prev) => {
-          // Avoid duplicates
           if (prev.some((m) => m.id === msg.id)) return prev;
-          return [msg, ...prev];
+          return [{ ...msg } as Message, ...prev];
         });
         if (msg.senderId === fId) {
           apiFetch(`/api/messages/${fId}/read`, { method: "POST" }).catch(() => {});
@@ -172,9 +173,11 @@ export default function ChatScreen() {
       }
     }
 
-    function onEdited(msg: Message) {
+    // Backend emits: { message: formattedMessage }
+    function onEdited(payload: { message: Message } | Message) {
+      const msg = "message" in payload && payload.message ? payload.message : payload as Message;
       markMessageEdited(msg.id, msg.content);
-      setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...msg } as Message : m)));
     }
 
     function onDeleted({ messageId }: { messageId: number }) {

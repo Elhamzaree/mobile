@@ -37,7 +37,10 @@ interface Group {
   name: string;
   description: string | null;
   avatarUrl: string | null;
-  memberCount: number;
+  isAnnouncement: boolean;
+  createdBy: number;
+  members: { id: number; displayName: string; username: string; avatarUrl: string | null; isOnline: boolean; role: string }[];
+  createdAt: string;
 }
 
 export default function GroupChatScreen() {
@@ -77,9 +80,14 @@ export default function GroupChatScreen() {
   useEffect(() => {
     if (!socket) return;
 
-    function onNewGroupMessage(msg: GroupMessage) {
+    // Backend emits: { message: formattedGroupMessage }
+    function onNewGroupMessage(payload: { message: GroupMessage } | GroupMessage) {
+      const msg = "message" in payload && payload.message ? payload.message : payload as GroupMessage;
       if (msg.groupId === gId) {
-        setMessages((prev) => [msg, ...prev]);
+        setMessages((prev) => {
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [{ ...msg }, ...prev];
+        });
       }
     }
 
@@ -186,7 +194,7 @@ export default function GroupChatScreen() {
             {group?.name}
           </Text>
           <Text style={[styles.headerSub, { color: colors.mutedForeground }]}>
-            {group?.memberCount ?? "..."} members
+            {group?.members?.length ?? "..."} members
           </Text>
         </View>
       </View>

@@ -25,14 +25,16 @@ import { useApi } from "@/hooks/useApi";
 import { useColors } from "@/hooks/useColors";
 import { upsertConversation } from "@/lib/localDb";
 
+// Matches actual GET /api/groups response shape
 interface Group {
   id: number;
   name: string;
   description: string | null;
   avatarUrl: string | null;
   memberCount: number;
-  latestMessage: { content: string; createdAt: string; senderName: string } | null;
-  unreadCount: number;
+  lastMessage: string | null;      // plain string, not an object
+  lastMessageAt: string | null;
+  createdAt: string;
 }
 
 export default function ChatsScreen() {
@@ -44,12 +46,31 @@ export default function ChatsScreen() {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
 
+  // Raw shape from GET /api/conversations
+  interface ApiConversation {
+    friendId: number;
+    user: { id: number; displayName: string; username: string; avatarUrl: string | null; isOnline: boolean };
+    lastMessage: string | null;        // plain string content
+    lastMessageAt: string | null;
+    lastMessageSenderId: number | null;
+    unreadCount: number;
+  }
+
   const { data: conversations = [], isLoading: loadingConvs } = useQuery<
     ConversationSummary[]
   >({
     queryKey: ["conversations"],
     queryFn: async () => {
-      const data = await apiFetch<ConversationSummary[]>("/api/conversations");
+      const raw = await apiFetch<ApiConversation[]>("/api/conversations");
+      // Transform to ConversationSummary expected by ConversationItem
+      const data: ConversationSummary[] = raw.map((c) => ({
+        friendId: c.friendId,
+        friend: c.user,
+        lastMessage: c.lastMessage != null
+          ? { content: c.lastMessage, createdAt: c.lastMessageAt!, senderId: c.lastMessageSenderId! }
+          : null,
+        unreadCount: c.unreadCount,
+      }));
       // Cache to SQLite
       for (const c of data) {
         upsertConversation({
@@ -224,7 +245,6 @@ export default function ChatsScreen() {
             }
             // Group row
             const g = item.data as Group;
-            const hasUnread = g.unreadCount > 0;
             return (
               <TouchableOpacity
                 style={[styles.groupRow, { borderBottomColor: colors.border }]}
@@ -244,32 +264,20 @@ export default function ChatsScreen() {
                     <Text
                       style={[
                         styles.groupName,
-                        {
-                          color: colors.foreground,
-                          fontFamily: hasUnread
-                            ? "Inter_600SemiBold"
-                            : "Inter_500Medium",
-                        },
+                        { color: colors.foreground, fontFamily: "Inter_500Medium" },
                       ]}
                       numberOfLines={1}
                     >
                       {g.name}
                     </Text>
-                    {g.latestMessage && (
+                    {g.lastMessageAt && (
                       <Text
                         style={[
                           styles.groupTime,
-                          {
-                            color: hasUnread
-                              ? colors.primary
-                              : colors.mutedForeground,
-                            fontFamily: hasUnread
-                              ? "Inter_600SemiBold"
-                              : "Inter_400Regular",
-                          },
+                          { color: colors.mutedForeground, fontFamily: "Inter_400Regular" },
                         ]}
                       >
-                        {timeAgo(g.latestMessage.createdAt)}
+                        {timeAgo(g.lastMessageAt)}
                       </Text>
                     )}
                   </View>
@@ -278,38 +286,15 @@ export default function ChatsScreen() {
                       style={[
                         styles.groupPreview,
                         {
-                          color: hasUnread
-                            ? colors.foreground
-                            : colors.mutedForeground,
-                          fontFamily: hasUnread
-                            ? "Inter_500Medium"
-                            : "Inter_400Regular",
+                          color: colors.mutedForeground,
+                          fontFamily: "Inter_400Regular",
                           flex: 1,
                         },
                       ]}
                       numberOfLines={1}
                     >
-                      {g.latestMessage
-                        ? `${g.latestMessage.senderName}: ${g.latestMessage.content}`
-                        : `${g.memberCount} members`}
+                      {g.lastMessage ?? `${g.memberCount} members`}
                     </Text>
-                    {hasUnread && (
-                      <View
-                        style={[
-                          styles.badge,
-                          { backgroundColor: colors.primary },
-                        ]}
-                      >
-                        <Text
-                          style={[
-                            styles.badgeText,
-                            { color: colors.primaryForeground },
-                          ]}
-                        >
-                          {g.unreadCount > 99 ? "99+" : g.unreadCount}
-                        </Text>
-                      </View>
-                    )}
                   </View>
                 </View>
               </TouchableOpacity>

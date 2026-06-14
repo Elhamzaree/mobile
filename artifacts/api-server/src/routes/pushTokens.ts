@@ -10,8 +10,8 @@ const router = Router();
 // needing a schema migration — tokens are re-registered on each login.
 const pushTokens = new Map<number, string[]>();
 
-// POST /api/push-tokens — register an Expo push token for the current user
-router.post("/api/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+// POST /push-tokens — register an Expo push token for the current user
+router.post("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { token } = req.body;
   if (!token || typeof token !== "string") {
     res.status(400).json({ error: "token is required" });
@@ -27,8 +27,8 @@ router.post("/api/push-tokens", requireAuth, async (req: AuthRequest, res): Prom
   res.json({ success: true });
 });
 
-// DELETE /api/push-tokens — unregister push token on logout
-router.delete("/api/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
+// DELETE /push-tokens — unregister push token on logout
+router.delete("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { token } = req.body;
   const userId = req.userId!;
   if (token) {

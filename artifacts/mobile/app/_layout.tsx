@@ -20,12 +20,10 @@ import { initDb } from "@/lib/localDb";
 
 SplashScreen.preventAutoHideAsync();
 
-// Initialize SQLite on startup (native only — web lacks SharedArrayBuffer)
-if (typeof navigator !== "undefined" && navigator.product !== "ReactNative") {
-  // web — skip
-} else {
-  try { initDb(); } catch {}
-}
+// Initialize local DB on startup.
+// On native: opens expo-sqlite (localDb.native.ts).
+// On web: localDb.web.ts no-op is selected by Metro at bundle time.
+try { initDb(); } catch {}
 
 const queryClient = new QueryClient();
 
