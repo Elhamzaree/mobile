@@ -1,11 +1,12 @@
 import { Feather } from "@expo/vector-icons";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { router } from "expo-router";
-import React, { useEffect } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   ActivityIndicator,
   FlatList,
   Platform,
+  SectionList,
   StyleSheet,
   Text,
   TextInput,
@@ -17,10 +18,22 @@ import {
   ConversationItem,
   ConversationSummary,
 } from "@/components/ConversationItem";
+import { Avatar } from "@/components/Avatar";
 import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
 import { useApi } from "@/hooks/useApi";
 import { useColors } from "@/hooks/useColors";
+import { upsertConversation } from "@/lib/localDb";
+
+interface Group {
+  id: number;
+  name: string;
+  description: string | null;
+  avatarUrl: string | null;
+  memberCount: number;
+  latestMessage: { content: string; createdAt: string; senderName: string } | null;
+  unreadCount: number;
+}
 
 export default function ChatsScreen() {
   const colors = useColors();
@@ -29,36 +42,100 @@ export default function ChatsScreen() {
   const { socket } = useSocket();
   const { apiFetch } = useApi();
   const queryClient = useQueryClient();
-  const [search, setSearch] = React.useState("");
+  const [search, setSearch] = useState("");
 
-  const { data: conversations = [], isLoading } = useQuery<ConversationSummary[]>({
+  const { data: conversations = [], isLoading: loadingConvs } = useQuery<
+    ConversationSummary[]
+  >({
     queryKey: ["conversations"],
-    queryFn: () => apiFetch("/api/conversations"),
+    queryFn: async () => {
+      const data = await apiFetch<ConversationSummary[]>("/api/conversations");
+      // Cache to SQLite
+      for (const c of data) {
+        upsertConversation({
+          friendId: c.friendId,
+          friendDisplayName: c.friend.displayName,
+          friendUsername: c.friend.username,
+          friendAvatarUrl: c.friend.avatarUrl,
+          lastMessageContent: c.lastMessage?.content ?? null,
+          lastMessageSenderId: c.lastMessage?.senderId ?? null,
+          lastMessageAt: c.lastMessage?.createdAt ?? null,
+          unreadCount: c.unreadCount,
+        });
+      }
+      return data;
+    },
     enabled: !!user,
     refetchInterval: 30000,
   });
 
+  const { data: groups = [], isLoading: loadingGroups } = useQuery<Group[]>({
+    queryKey: ["groups"],
+    queryFn: () => apiFetch("/api/groups"),
+    enabled: !!user,
+    refetchInterval: 60000,
+  });
+
   useEffect(() => {
     if (!socket) return;
-    const invalidate = () => queryClient.invalidateQueries({ queryKey: ["conversations"] });
+    const invalidate = () => {
+      queryClient.invalidateQueries({ queryKey: ["conversations"] });
+      queryClient.invalidateQueries({ queryKey: ["groups"] });
+    };
     socket.on("new_message", invalidate);
+    socket.on("new_group_message", invalidate);
     socket.on("message_read", invalidate);
     return () => {
       socket.off("new_message", invalidate);
+      socket.off("new_group_message", invalidate);
       socket.off("message_read", invalidate);
     };
   }, [socket, queryClient]);
 
-  const filtered = conversations.filter((c) =>
-    c.friend.displayName.toLowerCase().includes(search.toLowerCase()) ||
-    c.friend.username.toLowerCase().includes(search.toLowerCase())
+  const q = search.toLowerCase();
+
+  const filteredConvs = useMemo(
+    () =>
+      conversations.filter(
+        (c) =>
+          c.friend.displayName.toLowerCase().includes(q) ||
+          c.friend.username.toLowerCase().includes(q)
+      ),
+    [conversations, q]
   );
+
+  const filteredGroups = useMemo(
+    () =>
+      groups.filter((g) => g.name.toLowerCase().includes(q)),
+    [groups, q]
+  );
+
+  const isLoading = loadingConvs || loadingGroups;
+  const isEmpty = filteredConvs.length === 0 && filteredGroups.length === 0;
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
+  function timeAgo(dateStr: string) {
+    const date = new Date(dateStr);
+    const diff = Date.now() - date.getTime();
+    const m = Math.floor(diff / 60000);
+    const h = Math.floor(diff / 3600000);
+    const d = Math.floor(diff / 86400000);
+    if (m < 1) return "now";
+    if (m < 60) return `${m}m`;
+    if (h < 24) return `${h}h`;
+    if (d < 7) return `${d}d`;
+    return date.toLocaleDateString([], { month: "short", day: "numeric" });
+  }
+
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: topPad + 12, backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: topPad + 12, backgroundColor: colors.background },
+        ]}
+      >
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Messages</Text>
         <TouchableOpacity
           onPress={() => router.push("/friends")}
@@ -68,11 +145,16 @@ export default function ChatsScreen() {
         </TouchableOpacity>
       </View>
 
-      <View style={[styles.searchWrap, { backgroundColor: colors.muted, borderColor: colors.border }]}>
+      <View
+        style={[
+          styles.searchWrap,
+          { backgroundColor: colors.muted, borderColor: colors.border },
+        ]}
+      >
         <Feather name="search" size={16} color={colors.mutedForeground} />
         <TextInput
           style={[styles.searchInput, { color: colors.foreground }]}
-          placeholder="Search conversations..."
+          placeholder="Search messages..."
           placeholderTextColor={colors.mutedForeground}
           value={search}
           onChangeText={setSearch}
@@ -88,7 +170,7 @@ export default function ChatsScreen() {
         <View style={styles.center}>
           <ActivityIndicator color={colors.primary} size="large" />
         </View>
-      ) : filtered.length === 0 ? (
+      ) : isEmpty ? (
         <View style={styles.center}>
           <Feather name="message-circle" size={52} color={colors.border} />
           <Text style={[styles.emptyTitle, { color: colors.foreground }]}>
@@ -108,21 +190,131 @@ export default function ChatsScreen() {
         </View>
       ) : (
         <FlatList
-          data={filtered}
-          keyExtractor={(item) => String(item.friendId)}
-          renderItem={({ item }) => (
-            <ConversationItem
-              conversation={item}
-              currentUserId={user!.id}
-              onPress={() => router.push(`/chat/${item.friendId}`)}
-            />
-          )}
+          data={[...filteredConvs.map((c) => ({ type: "dm" as const, data: c })),
+                 ...filteredGroups.map((g) => ({ type: "group" as const, data: g }))]}
+          keyExtractor={(item) =>
+            item.type === "dm"
+              ? `dm-${(item.data as ConversationSummary).friendId}`
+              : `group-${(item.data as Group).id}`
+          }
           contentContainerStyle={[
             styles.list,
-            { paddingBottom: insets.bottom + (Platform.OS === "web" ? 34 : 0) },
+            {
+              paddingBottom:
+                insets.bottom + (Platform.OS === "web" ? 34 : 0),
+            },
           ]}
           showsVerticalScrollIndicator={false}
-          scrollEnabled={!!filtered.length}
+          scrollEnabled
+          ListHeaderComponent={
+            filteredGroups.length > 0 && filteredConvs.length > 0
+              ? null
+              : undefined
+          }
+          renderItem={({ item }) => {
+            if (item.type === "dm") {
+              const conv = item.data as ConversationSummary;
+              return (
+                <ConversationItem
+                  conversation={conv}
+                  currentUserId={user!.id}
+                  onPress={() => router.push(`/chat/${conv.friendId}`)}
+                />
+              );
+            }
+            // Group row
+            const g = item.data as Group;
+            const hasUnread = g.unreadCount > 0;
+            return (
+              <TouchableOpacity
+                style={[styles.groupRow, { borderBottomColor: colors.border }]}
+                onPress={() => router.push(`/group/${g.id}`)}
+                activeOpacity={0.7}
+              >
+                <View
+                  style={[
+                    styles.groupAvatar,
+                    { backgroundColor: colors.primary },
+                  ]}
+                >
+                  <Feather name="users" size={22} color="#fff" />
+                </View>
+                <View style={styles.groupContent}>
+                  <View style={styles.groupTopRow}>
+                    <Text
+                      style={[
+                        styles.groupName,
+                        {
+                          color: colors.foreground,
+                          fontFamily: hasUnread
+                            ? "Inter_600SemiBold"
+                            : "Inter_500Medium",
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {g.name}
+                    </Text>
+                    {g.latestMessage && (
+                      <Text
+                        style={[
+                          styles.groupTime,
+                          {
+                            color: hasUnread
+                              ? colors.primary
+                              : colors.mutedForeground,
+                            fontFamily: hasUnread
+                              ? "Inter_600SemiBold"
+                              : "Inter_400Regular",
+                          },
+                        ]}
+                      >
+                        {timeAgo(g.latestMessage.createdAt)}
+                      </Text>
+                    )}
+                  </View>
+                  <View style={styles.groupBottomRow}>
+                    <Text
+                      style={[
+                        styles.groupPreview,
+                        {
+                          color: hasUnread
+                            ? colors.foreground
+                            : colors.mutedForeground,
+                          fontFamily: hasUnread
+                            ? "Inter_500Medium"
+                            : "Inter_400Regular",
+                          flex: 1,
+                        },
+                      ]}
+                      numberOfLines={1}
+                    >
+                      {g.latestMessage
+                        ? `${g.latestMessage.senderName}: ${g.latestMessage.content}`
+                        : `${g.memberCount} members`}
+                    </Text>
+                    {hasUnread && (
+                      <View
+                        style={[
+                          styles.badge,
+                          { backgroundColor: colors.primary },
+                        ]}
+                      >
+                        <Text
+                          style={[
+                            styles.badgeText,
+                            { color: colors.primaryForeground },
+                          ]}
+                        >
+                          {g.unreadCount > 99 ? "99+" : g.unreadCount}
+                        </Text>
+                      </View>
+                    )}
+                  </View>
+                </View>
+              </TouchableOpacity>
+            );
+          }}
         />
       )}
     </View>
@@ -138,10 +330,7 @@ const styles = StyleSheet.create({
     paddingHorizontal: 20,
     paddingBottom: 12,
   },
-  headerTitle: {
-    fontSize: 28,
-    fontFamily: "Inter_700Bold",
-  },
+  headerTitle: { fontSize: 28, fontFamily: "Inter_700Bold" },
   iconBtn: {
     width: 40,
     height: 40,
@@ -165,11 +354,13 @@ const styles = StyleSheet.create({
     fontSize: 15,
     fontFamily: "Inter_400Regular",
   },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
-  emptyTitle: {
-    fontSize: 18,
-    fontFamily: "Inter_600SemiBold",
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
   },
+  emptyTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
   emptyText: {
     fontSize: 14,
     fontFamily: "Inter_400Regular",
@@ -188,4 +379,42 @@ const styles = StyleSheet.create({
     fontFamily: "Inter_600SemiBold",
   },
   list: { paddingTop: 4 },
+  groupRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 16,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  groupAvatar: {
+    width: 52,
+    height: 52,
+    borderRadius: 26,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  groupContent: { flex: 1, gap: 4 },
+  groupTopRow: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  groupBottomRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+  },
+  groupName: { fontSize: 16, flex: 1 },
+  groupTime: { fontSize: 12 },
+  groupPreview: { fontSize: 14 },
+  badge: {
+    borderRadius: 10,
+    minWidth: 20,
+    height: 20,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 6,
+  },
+  badgeText: { fontSize: 11, fontFamily: "Inter_700Bold" },
 });

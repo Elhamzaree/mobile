@@ -15,7 +15,8 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/useApi";
 import { useColors } from "@/hooks/useColors";
 
-interface Call {
+// API response shape from GET /api/calls
+interface CallRecord {
   id: number;
   callId: string;
   callerId: number;
@@ -26,8 +27,11 @@ interface Call {
   startedAt: string | null;
   endedAt: string | null;
   createdAt: string;
-  caller: { id: number; displayName: string; avatarUrl: string | null };
-  receiver: { id: number; displayName: string; avatarUrl: string | null };
+  // flat fields from SQL join
+  callerName: string;
+  callerAvatar: string | null;
+  receiverName: string;
+  receiverAvatar: string | null;
 }
 
 function formatDuration(seconds: number | null) {
@@ -39,8 +43,7 @@ function formatDuration(seconds: number | null) {
 
 function relativeTime(dateStr: string) {
   const date = new Date(dateStr);
-  const now = new Date();
-  const diff = now.getTime() - date.getTime();
+  const diff = Date.now() - date.getTime();
   const minutes = Math.floor(diff / 60000);
   const hours = Math.floor(diff / 3600000);
   const days = Math.floor(diff / 86400000);
@@ -64,7 +67,7 @@ export default function CallsScreen() {
   const { user } = useAuth();
   const { apiFetch } = useApi();
 
-  const { data: calls = [], isLoading } = useQuery<Call[]>({
+  const { data: calls = [], isLoading } = useQuery<CallRecord[]>({
     queryKey: ["calls"],
     queryFn: () => apiFetch("/api/calls"),
     enabled: !!user,
@@ -74,7 +77,12 @@ export default function CallsScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
-      <View style={[styles.header, { paddingTop: topPad + 12, backgroundColor: colors.background }]}>
+      <View
+        style={[
+          styles.header,
+          { paddingTop: topPad + 12, backgroundColor: colors.background },
+        ]}
+      >
         <Text style={[styles.headerTitle, { color: colors.foreground }]}>Calls</Text>
       </View>
 
@@ -97,49 +105,81 @@ export default function CallsScreen() {
           scrollEnabled={!!calls.length}
           contentContainerStyle={[
             styles.list,
-            { paddingBottom: insets.bottom + (Platform.OS === "web" ? 34 : 0) },
+            {
+              paddingBottom:
+                insets.bottom + (Platform.OS === "web" ? 34 : 0),
+            },
           ]}
           renderItem={({ item }) => {
             const isIncoming = item.receiverId === user?.id;
-            const other = isIncoming ? item.caller : item.receiver;
-            const isMissed = item.status === "missed" && isIncoming;
+            const otherName = isIncoming ? item.callerName : item.receiverName;
+            const otherAvatar = isIncoming
+              ? item.callerAvatar
+              : item.receiverAvatar;
+            const isMissed =
+              item.status === "missed" && isIncoming;
 
             return (
               <View
                 style={[
                   styles.callCard,
-                  { backgroundColor: colors.card, borderColor: colors.border },
+                  {
+                    backgroundColor: colors.card,
+                    borderColor: colors.border,
+                  },
                 ]}
               >
-                <Avatar uri={other.avatarUrl} name={other.displayName} size={48} />
+                <Avatar uri={otherAvatar} name={otherName} size={48} />
                 <View style={styles.callInfo}>
                   <Text style={[styles.callName, { color: colors.foreground }]}>
-                    {other.displayName}
+                    {otherName}
                   </Text>
                   <View style={styles.callMeta}>
                     <Feather
-                      name={isIncoming ? "phone-incoming" : "phone-outgoing"}
+                      name={
+                        isIncoming
+                          ? "phone-incoming"
+                          : "phone-outgoing"
+                      }
                       size={13}
-                      color={isMissed ? "#ef4444" : colors.mutedForeground}
+                      color={
+                        isMissed ? "#ef4444" : colors.mutedForeground
+                      }
                     />
                     <Text
                       style={[
                         styles.callStatus,
-                        { color: isMissed ? "#ef4444" : colors.mutedForeground },
+                        {
+                          color: isMissed
+                            ? "#ef4444"
+                            : colors.mutedForeground,
+                        },
                       ]}
                     >
-                      {item.status.charAt(0).toUpperCase() + item.status.slice(1)}
-                      {item.duration ? ` · ${formatDuration(item.duration)}` : ""}
+                      {item.status.charAt(0).toUpperCase() +
+                        item.status.slice(1)}
+                      {item.duration
+                        ? ` · ${formatDuration(item.duration)}`
+                        : ""}
                     </Text>
                   </View>
                 </View>
                 <View style={styles.callRight}>
                   <Feather
-                    name={item.type === "video" ? "video" : "phone"}
+                    name={
+                      item.type === "video" ? "video" : "phone"
+                    }
                     size={18}
-                    color={STATUS_COLOR[item.status] || colors.primary}
+                    color={
+                      STATUS_COLOR[item.status] || colors.primary
+                    }
                   />
-                  <Text style={[styles.callTime, { color: colors.mutedForeground }]}>
+                  <Text
+                    style={[
+                      styles.callTime,
+                      { color: colors.mutedForeground },
+                    ]}
+                  >
                     {relativeTime(item.createdAt)}
                   </Text>
                 </View>
@@ -161,7 +201,12 @@ const styles = StyleSheet.create({
     paddingBottom: 12,
   },
   headerTitle: { fontSize: 28, fontFamily: "Inter_700Bold" },
-  center: { flex: 1, alignItems: "center", justifyContent: "center", gap: 12 },
+  center: {
+    flex: 1,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+  },
   list: { paddingHorizontal: 16, paddingTop: 8, gap: 10 },
   callCard: {
     flexDirection: "row",

@@ -21,6 +21,15 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useSocket } from "@/contexts/SocketContext";
 import { useApi } from "@/hooks/useApi";
 import { useColors } from "@/hooks/useColors";
+import {
+  getDraft,
+  getMessages,
+  insertMessage,
+  markMessageDeleted,
+  markMessageEdited,
+  setDraft,
+  upsertConversation,
+} from "@/lib/localDb";
 
 interface Friend {
   id: number;
@@ -28,6 +37,33 @@ interface Friend {
   username: string;
   avatarUrl: string | null;
   isOnline: boolean;
+}
+
+function apiMsgToLocal(msg: Message & { senderId: number }, fId: number) {
+  return {
+    id: msg.id,
+    friendId: fId,
+    senderId: msg.senderId,
+    content: msg.content,
+    isEdited: msg.isEdited ?? false,
+    isDeleted: msg.isDeleted ?? false,
+    status: (msg.status as string) ?? "sent",
+    createdAt: msg.createdAt,
+  };
+}
+
+function localToMsg(
+  r: ReturnType<typeof getMessages>[0]
+): Message {
+  return {
+    id: r.id,
+    senderId: r.senderId,
+    content: r.content,
+    isEdited: r.isEdited,
+    isDeleted: r.isDeleted,
+    status: r.status as "sent" | "delivered" | "read" | undefined,
+    createdAt: r.createdAt,
+  };
 }
 
 export default function ChatScreen() {
@@ -51,37 +87,85 @@ export default function ChatScreen() {
 
   const isOnline = onlineUsers.has(fId) || friend?.isOnline;
 
+  // Load from SQLite first, then sync from API
   useEffect(() => {
-    async function load() {
+    // 1. Immediately render from local DB (zero latency)
+    const localRows = getMessages(fId, 50);
+    if (localRows.length > 0) {
+      setMessages(localRows.map((r) => localToMsg(r)));
+      setLoading(false);
+    }
+
+    // 2. Load friend profile + sync messages from server
+    async function syncFromApi() {
       try {
-        const [friendData, msgs] = await Promise.all([
+        const [friendData, apiMsgs] = await Promise.all([
           apiFetch<Friend>(`/api/users/${fId}`),
           apiFetch<Message[]>(`/api/messages/${fId}?limit=50`),
         ]);
         setFriend(friendData);
-        setMessages(msgs);
-        setHasMore(msgs.length === 50);
+        // Write to SQLite and update state
+        for (const m of apiMsgs) {
+          insertMessage(apiMsgToLocal(m, fId));
+        }
+        // Update conversation record
+        if (apiMsgs.length > 0) {
+          const last = apiMsgs[0];
+          upsertConversation({
+            friendId: fId,
+            friendDisplayName: friendData.displayName,
+            friendUsername: friendData.username,
+            friendAvatarUrl: friendData.avatarUrl,
+            lastMessageContent: last.content,
+            lastMessageSenderId: last.senderId,
+            lastMessageAt: last.createdAt,
+            unreadCount: 0,
+          });
+        }
+        setMessages(apiMsgs);
+        setHasMore(apiMsgs.length === 50);
       } catch (e) {
-        Alert.alert("Error", "Failed to load chat");
+        if (localRows.length === 0) {
+          Alert.alert("Error", "Failed to load chat");
+        }
       } finally {
         setLoading(false);
       }
     }
-    load();
+    syncFromApi();
+
+    // Load draft
+    const savedDraft = getDraft(fId);
+    if (savedDraft) setText(savedDraft);
+
     return () => {
+      // Mark messages read + save draft on unmount
       apiFetch(`/api/messages/${fId}/read`, { method: "POST" }).catch(() => {});
     };
   }, [fId]);
 
+  // Save draft on text change
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setDraft(fId, text);
+    }, 500);
+    return () => clearTimeout(timer);
+  }, [text, fId]);
+
   useEffect(() => {
     if (!socket) return;
 
-    function onNewMessage(msg: Message) {
-      if (
-        (msg.senderId === fId && user?.id) ||
-        (msg.senderId === user?.id)
-      ) {
-        setMessages((prev) => [msg, ...prev]);
+    function onNewMessage(msg: Message & { receiverId?: number }) {
+      const isRelevant =
+        msg.senderId === fId ||
+        (msg.senderId === user?.id && msg.receiverId === fId);
+      if (isRelevant) {
+        insertMessage(apiMsgToLocal(msg, fId));
+        setMessages((prev) => {
+          // Avoid duplicates
+          if (prev.some((m) => m.id === msg.id)) return prev;
+          return [msg, ...prev];
+        });
         if (msg.senderId === fId) {
           apiFetch(`/api/messages/${fId}/read`, { method: "POST" }).catch(() => {});
         }
@@ -89,10 +173,12 @@ export default function ChatScreen() {
     }
 
     function onEdited(msg: Message) {
+      markMessageEdited(msg.id, msg.content);
       setMessages((prev) => prev.map((m) => (m.id === msg.id ? msg : m)));
     }
 
     function onDeleted({ messageId }: { messageId: number }) {
+      markMessageDeleted(messageId);
       setMessages((prev) =>
         prev.map((m) => (m.id === messageId ? { ...m, isDeleted: true } : m))
       );
@@ -106,12 +192,16 @@ export default function ChatScreen() {
     socket.on("message_edited", onEdited);
     socket.on("message_deleted", onDeleted);
     socket.on("typing", onTyping);
+    socket.on("stop_typing", ({ userId }: { userId: number }) => {
+      if (userId === fId) setIsTyping(false);
+    });
 
     return () => {
       socket.off("new_message", onNewMessage);
       socket.off("message_edited", onEdited);
       socket.off("message_deleted", onDeleted);
       socket.off("typing", onTyping);
+      socket.off("stop_typing");
     };
   }, [socket, fId, user?.id]);
 
@@ -126,6 +216,7 @@ export default function ChatScreen() {
       if (older.length === 0) {
         setHasMore(false);
       } else {
+        for (const m of older) insertMessage(apiMsgToLocal(m, fId));
         setMessages((prev) => [...prev, ...older]);
         setHasMore(older.length === 50);
       }
@@ -150,12 +241,14 @@ export default function ChatScreen() {
     if (!content || sending) return;
     setSending(true);
     setText("");
+    setDraft(fId, "");
     if (socket) socket.emit("stop_typing", { toUserId: fId });
     try {
-      await apiFetch(`/api/messages/${fId}`, {
+      const sent = await apiFetch<Message>(`/api/messages/${fId}`, {
         method: "POST",
         body: JSON.stringify({ content }),
       });
+      insertMessage(apiMsgToLocal(sent, fId));
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
     } catch {
       setText(content);
@@ -174,7 +267,7 @@ export default function ChatScreen() {
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
 
-  if (loading) {
+  if (loading && messages.length === 0) {
     return (
       <View style={[styles.container, styles.center, { backgroundColor: colors.background }]}>
         <ActivityIndicator color={colors.primary} size="large" />
@@ -207,17 +300,18 @@ export default function ChatScreen() {
           <Text style={[styles.headerName, { color: colors.foreground }]} numberOfLines={1}>
             {friend?.displayName}
           </Text>
-          <Text style={[styles.headerStatus, { color: isOnline ? "#22c55e" : colors.mutedForeground }]}>
+          <Text
+            style={[
+              styles.headerStatus,
+              { color: isTyping ? colors.primary : isOnline ? "#22c55e" : colors.mutedForeground },
+            ]}
+          >
             {isTyping ? "typing..." : isOnline ? "Online" : `@${friend?.username}`}
           </Text>
         </View>
       </View>
 
-      <KeyboardAvoidingView
-        style={styles.flex}
-        behavior="padding"
-        keyboardVerticalOffset={0}
-      >
+      <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
         <FlatList
           data={messages}
           keyExtractor={(item) => String(item.id)}

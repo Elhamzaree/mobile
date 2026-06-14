@@ -16,8 +16,16 @@ import { SafeAreaProvider } from "react-native-safe-area-context";
 import { ErrorBoundary } from "@/components/ErrorBoundary";
 import { AuthProvider, useAuth } from "@/contexts/AuthContext";
 import { SocketProvider } from "@/contexts/SocketContext";
+import { initDb } from "@/lib/localDb";
 
 SplashScreen.preventAutoHideAsync();
+
+// Initialize SQLite on startup (native only — web lacks SharedArrayBuffer)
+if (typeof navigator !== "undefined" && navigator.product !== "ReactNative") {
+  // web — skip
+} else {
+  try { initDb(); } catch {}
+}
 
 const queryClient = new QueryClient();
 

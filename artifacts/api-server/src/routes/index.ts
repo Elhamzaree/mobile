@@ -11,6 +11,7 @@ import adminRouter from "./admin";
 import statusesRouter from "./statuses";
 import feedbackRouter from "./feedback";
 import callsRouter from "./calls";
+import pushTokensRouter from "./pushTokens";
 
 const router: IRouter = Router();
 
@@ -26,5 +27,6 @@ router.use(statusesRouter);
 router.use(adminRouter);
 router.use(feedbackRouter);
 router.use(callsRouter);
+router.use(pushTokensRouter);
 
 export default router;

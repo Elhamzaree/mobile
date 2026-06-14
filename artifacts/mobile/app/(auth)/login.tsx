@@ -123,15 +123,24 @@ export default function LoginScreen() {
                 )}
               </LinearGradient>
             </TouchableOpacity>
+
+            <TouchableOpacity
+              onPress={() => router.push("/(auth)/forgot-password")}
+              style={{ alignItems: "center" }}
+            >
+              <Text style={{ color: colors.primary, fontSize: 14, fontFamily: "Inter_500Medium" }}>
+                Forgot password?
+              </Text>
+            </TouchableOpacity>
           </View>
 
           <TouchableOpacity
             onPress={() => router.push("/(auth)/register")}
             style={styles.switchRow}
           >
-            <Text style={{ color: colors.mutedForeground, fontSize: 15 }}>
+            <Text style={{ color: "rgba(255,255,255,0.6)", fontSize: 15 }}>
               {"Don't have an account? "}
-              <Text style={{ color: colors.primary, fontFamily: "Inter_600SemiBold" }}>
+              <Text style={{ color: "#818cf8", fontFamily: "Inter_600SemiBold" }}>
                 Sign Up
               </Text>
             </Text>

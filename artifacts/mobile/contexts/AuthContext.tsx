@@ -5,7 +5,8 @@ import React, {
   useEffect,
   useState,
 } from "react";
-import AsyncStorage from "@react-native-async-storage/async-storage";
+import * as SecureStore from "expo-secure-store";
+import { Platform } from "react-native";
 import { setAuthTokenGetter, setBaseUrl } from "@workspace/api-client-react";
 
 const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}`;
@@ -42,7 +43,30 @@ interface AuthContextValue extends AuthState {
 
 const AuthContext = createContext<AuthContextValue | null>(null);
 
-const TOKEN_KEY = "elhamchat_token";
+const TOKEN_KEY = "elhamchat_jwt";
+
+async function secureGet(key: string): Promise<string | null> {
+  if (Platform.OS === "web") {
+    return typeof localStorage !== "undefined" ? localStorage.getItem(key) : null;
+  }
+  return SecureStore.getItemAsync(key);
+}
+
+async function secureSet(key: string, value: string): Promise<void> {
+  if (Platform.OS === "web") {
+    if (typeof localStorage !== "undefined") localStorage.setItem(key, value);
+    return;
+  }
+  return SecureStore.setItemAsync(key, value);
+}
+
+async function secureDelete(key: string): Promise<void> {
+  if (Platform.OS === "web") {
+    if (typeof localStorage !== "undefined") localStorage.removeItem(key);
+    return;
+  }
+  return SecureStore.deleteItemAsync(key);
+}
 
 async function apiFetch(path: string, options?: RequestInit) {
   const res = await fetch(`${API_BASE}${path}`, {
@@ -54,6 +78,29 @@ async function apiFetch(path: string, options?: RequestInit) {
   return json;
 }
 
+async function registerPushToken(token: string) {
+  if (Platform.OS === "web") return;
+  try {
+    const { default: Notifications } = await import("expo-notifications");
+    const permResult = await Notifications.getPermissionsAsync();
+    const granted = (permResult as any).granted ?? (permResult as any).status === "granted";
+    if (!granted) {
+      const reqResult = await Notifications.requestPermissionsAsync();
+      const nowGranted = (reqResult as any).granted ?? (reqResult as any).status === "granted";
+      if (!nowGranted) return;
+    }
+
+    const tokenData = await Notifications.getExpoPushTokenAsync();
+    await apiFetch("/api/push-tokens", {
+      method: "POST",
+      headers: { Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ token: tokenData.data }),
+    });
+  } catch {
+    // Non-critical: push token registration failure should not block login
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [state, setState] = useState<AuthState>({
     token: null,
@@ -62,7 +109,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   });
 
   useEffect(() => {
-    AsyncStorage.getItem(TOKEN_KEY).then(async (token) => {
+    secureGet(TOKEN_KEY).then(async (token) => {
       if (token) {
         try {
           const user = await apiFetch("/api/auth/me", {
@@ -70,7 +117,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
           });
           setState({ token, user, isLoading: false });
         } catch {
-          await AsyncStorage.removeItem(TOKEN_KEY);
+          await secureDelete(TOKEN_KEY);
           setState({ token: null, user: null, isLoading: false });
         }
       } else {
@@ -88,8 +135,9 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       method: "POST",
       body: JSON.stringify({ email, password }),
     });
-    await AsyncStorage.setItem(TOKEN_KEY, data.token);
+    await secureSet(TOKEN_KEY, data.token);
     setState({ token: data.token, user: data.user, isLoading: false });
+    registerPushToken(data.token);
   }, []);
 
   const register = useCallback(
@@ -103,14 +151,15 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         method: "POST",
         body: JSON.stringify(body),
       });
-      await AsyncStorage.setItem(TOKEN_KEY, data.token);
+      await secureSet(TOKEN_KEY, data.token);
       setState({ token: data.token, user: data.user, isLoading: false });
+      registerPushToken(data.token);
     },
     []
   );
 
   const logout = useCallback(async () => {
-    await AsyncStorage.removeItem(TOKEN_KEY);
+    await secureDelete(TOKEN_KEY);
     setState({ token: null, user: null, isLoading: false });
   }, []);
 
