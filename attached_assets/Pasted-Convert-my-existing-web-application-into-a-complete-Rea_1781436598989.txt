@@ -1,0 +1,112 @@
+Convert my existing web application into a complete React Native mobile application that supports both Android (APK) and iOS from a single codebase.
+
+IMPORTANT REQUIREMENTS:
+
+Preserve all existing features, UI, design, branding, colors, screens, workflows, and functionality.
+Do not remove or simplify any existing functionality.
+The mobile app should look and behave as close as possible to the current web version.
+Optimize the UI for mobile devices while keeping the same visual identity.
+Use React Native with a modern architecture and production-ready code.
+
+BACKEND AND STORAGE ARCHITECTURE:
+
+Use Supabase as the backend.
+
+Store in Supabase:
+
+User Authentication (Sign Up, Login, Sessions)
+User Profiles
+Avatar Images
+Stories / Status Updates
+Push Notification Data
+Online / Offline Presence
+Realtime Message Routing
+Temporary Offline Message Queue
+Any data that must sync across devices
+
+Stories Requirements:
+
+Stories must automatically expire after 24 hours.
+Expired stories must be automatically deleted.
+Story media should be stored in Supabase Storage.
+
+CHAT ARCHITECTURE:
+
+Implement a WhatsApp-style lightweight architecture.
+
+Message Flow:
+
+User A sends a message.
+The server routes the message to User B in real time.
+User B receives the message instantly.
+The message is saved locally on both devices.
+The server should not permanently store chat history unless required for temporary delivery.
+If a recipient is offline, temporarily store the message only until delivery succeeds.
+After successful delivery, avoid unnecessary long-term storage.
+
+LOCAL STORAGE REQUIREMENTS:
+
+Use SQLite for local storage.
+
+Store locally:
+
+Chat History
+Conversation List
+Message Cache
+Settings
+Read Status
+Draft Messages
+Recently Loaded Data
+
+GOAL:
+
+Minimize cloud storage usage while maintaining a fast, real-time messaging experience.
+
+REALTIME REQUIREMENTS:
+
+Instant messaging
+Realtime typing indicators
+Realtime online/offline status
+Realtime story updates
+Realtime message delivery
+Realtime message seen status
+
+PERFORMANCE REQUIREMENTS:
+
+Fast startup
+Smooth scrolling
+Offline support
+Local-first architecture
+Efficient caching
+Low bandwidth usage
+Battery-friendly implementation
+
+NOTIFICATIONS:
+
+Implement push notifications for:
+
+New messages
+New story interactions
+Friend requests
+Mentions
+Important account events
+
+SUPABASE FEATURES TO USE:
+
+Authentication
+Realtime
+Storage
+Database
+Row Level Security (RLS)
+
+SECURITY:
+
+Secure authentication
+Protected API access
+Proper authorization rules
+Secure file uploads
+Production-ready security practices
+
+FINAL DELIVERABLE:
+
+Provide the complete React Native implementation, folder structure, database schema, Supabase configuration, SQLite integration, realtime messaging architecture, story expiration system, notification setup, and all required code changes to make the app production-ready for Android and iOS.
