@@ -52,15 +52,14 @@ function apiMsgToLocal(msg: Message & { senderId: number }, fId: number) {
   };
 }
 
-function localToMsg(
-  r: ReturnType<typeof getMessages>[0]
-): Message {
+function localToMsg(r: ReturnType<typeof getMessages>[0]): Message {
   return {
     id: r.id,
     senderId: r.senderId,
     content: r.content,
     isEdited: r.isEdited,
     isDeleted: r.isDeleted,
+    messageType: "text",
     status: r.status as "sent" | "delivered" | "read" | undefined,
     createdAt: r.createdAt,
   };
@@ -83,20 +82,24 @@ export default function ChatScreen() {
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
   const [isTyping, setIsTyping] = useState(false);
+
+  // Edit/reply state
+  const [editingMessage, setEditingMessage] = useState<Message | null>(null);
+  const [replyingTo, setReplyingTo] = useState<Message | null>(null);
+
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const inputRef = useRef<TextInput>(null);
 
   const isOnline = onlineUsers.has(fId) || friend?.isOnline;
 
   // Load from SQLite first, then sync from API
   useEffect(() => {
-    // 1. Immediately render from local DB (zero latency)
     const localRows = getMessages(fId, 50);
     if (localRows.length > 0) {
       setMessages(localRows.map((r) => localToMsg(r)));
       setLoading(false);
     }
 
-    // 2. Load friend profile + sync messages from server
     async function syncFromApi() {
       try {
         const [friendData, apiMsgs] = await Promise.all([
@@ -104,11 +107,9 @@ export default function ChatScreen() {
           apiFetch<Message[]>(`/api/messages/${fId}?limit=50`),
         ]);
         setFriend(friendData);
-        // Write to SQLite and update state
         for (const m of apiMsgs) {
           insertMessage(apiMsgToLocal(m, fId));
         }
-        // Update conversation record
         if (apiMsgs.length > 0) {
           const last = apiMsgs[0];
           upsertConversation({
@@ -124,7 +125,7 @@ export default function ChatScreen() {
         }
         setMessages(apiMsgs);
         setHasMore(apiMsgs.length === 50);
-      } catch (e) {
+      } catch {
         if (localRows.length === 0) {
           Alert.alert("Error", "Failed to load chat");
         }
@@ -134,12 +135,10 @@ export default function ChatScreen() {
     }
     syncFromApi();
 
-    // Load draft
     const savedDraft = getDraft(fId);
     if (savedDraft) setText(savedDraft);
 
     return () => {
-      // Mark messages read + save draft on unmount
       apiFetch(`/api/messages/${fId}/read`, { method: "POST" }).catch(() => {});
     };
   }, [fId]);
@@ -147,15 +146,15 @@ export default function ChatScreen() {
   // Save draft on text change
   useEffect(() => {
     const timer = setTimeout(() => {
-      setDraft(fId, text);
+      if (!editingMessage) setDraft(fId, text);
     }, 500);
     return () => clearTimeout(timer);
-  }, [text, fId]);
+  }, [text, fId, editingMessage]);
 
+  // Socket event listeners
   useEffect(() => {
     if (!socket) return;
 
-    // Backend emits: { message: formattedMessage }
     function onNewMessage(payload: { message: Message & { receiverId?: number } } | (Message & { receiverId?: number })) {
       const msg = "message" in payload && payload.message ? payload.message : payload as Message & { receiverId?: number };
       const isRelevant =
@@ -173,7 +172,6 @@ export default function ChatScreen() {
       }
     }
 
-    // Backend emits: { message: formattedMessage }
     function onEdited(payload: { message: Message } | Message) {
       const msg = "message" in payload && payload.message ? payload.message : payload as Message;
       markMessageEdited(msg.id, msg.content);
@@ -242,14 +240,41 @@ export default function ChatScreen() {
   async function handleSend() {
     const content = text.trim();
     if (!content || sending) return;
+
+    // Edit mode
+    if (editingMessage) {
+      setSending(true);
+      setText("");
+      setEditingMessage(null);
+      try {
+        const updated = await apiFetch<Message>(`/api/messages/single/${editingMessage.id}`, {
+          method: "PATCH",
+          body: JSON.stringify({ content }),
+        });
+        markMessageEdited(updated.id, updated.content);
+        setMessages((prev) => prev.map((m) => (m.id === updated.id ? { ...updated } : m)));
+        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+      } catch {
+        setText(content);
+        Alert.alert("Error", "Failed to edit message");
+      } finally {
+        setSending(false);
+      }
+      return;
+    }
+
+    // Send new message (optionally with reply)
     setSending(true);
     setText("");
     setDraft(fId, "");
+    setReplyingTo(null);
     if (socket) socket.emit("stop_typing", { toUserId: fId });
     try {
+      const body: Record<string, unknown> = { content };
+      if (replyingTo) body.replyToMessageId = replyingTo.id;
       const sent = await apiFetch<Message>(`/api/messages/${fId}`, {
         method: "POST",
-        body: JSON.stringify({ content }),
+        body: JSON.stringify(body),
       });
       insertMessage(apiMsgToLocal(sent, fId));
       Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
@@ -261,9 +286,47 @@ export default function ChatScreen() {
     }
   }
 
+  function handleEditMessage(msg: Message) {
+    setEditingMessage(msg);
+    setReplyingTo(null);
+    setText(msg.content);
+    setTimeout(() => inputRef.current?.focus(), 100);
+  }
+
+  function handleReplyMessage(msg: Message) {
+    setReplyingTo(msg);
+    setEditingMessage(null);
+    setTimeout(() => inputRef.current?.focus(), 100);
+  }
+
+  async function handleDeleteMessage(msg: Message) {
+    try {
+      await apiFetch(`/api/messages/single/${msg.id}?forBoth=true`, { method: "DELETE" });
+      markMessageDeleted(msg.id);
+      setMessages((prev) => prev.map((m) => (m.id === msg.id ? { ...m, isDeleted: true } : m)));
+    } catch {
+      Alert.alert("Error", "Failed to delete message");
+    }
+  }
+
+  function cancelEdit() {
+    setEditingMessage(null);
+    setText(getDraft(fId));
+  }
+
+  function cancelReply() {
+    setReplyingTo(null);
+  }
+
   const renderItem = useCallback(
     ({ item }: { item: Message }) => (
-      <MessageBubble message={item} isMine={item.senderId === user?.id} />
+      <MessageBubble
+        message={item}
+        isMine={item.senderId === user?.id}
+        onEdit={handleEditMessage}
+        onDelete={handleDeleteMessage}
+        onReply={handleReplyMessage}
+      />
     ),
     [user?.id]
   );
@@ -283,22 +346,13 @@ export default function ChatScreen() {
       <View
         style={[
           styles.header,
-          {
-            paddingTop: topPad + 8,
-            backgroundColor: colors.background,
-            borderBottomColor: colors.border,
-          },
+          { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border },
         ]}
       >
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
           <Feather name="arrow-left" size={22} color={colors.primary} />
         </TouchableOpacity>
-        <Avatar
-          uri={friend?.avatarUrl}
-          name={friend?.displayName}
-          size={38}
-          online={!!isOnline}
-        />
+        <Avatar uri={friend?.avatarUrl} name={friend?.displayName} size={38} online={!!isOnline} />
         <View style={styles.headerInfo}>
           <Text style={[styles.headerName, { color: colors.foreground }]} numberOfLines={1}>
             {friend?.displayName}
@@ -330,18 +384,29 @@ export default function ChatScreen() {
           ListHeaderComponent={
             isTyping ? (
               <View style={styles.typingRow}>
-                <Text style={[styles.typingText, { color: colors.mutedForeground }]}>
-                  typing...
-                </Text>
+                <Text style={[styles.typingText, { color: colors.mutedForeground }]}>typing...</Text>
               </View>
             ) : null
           }
           ListFooterComponent={
-            loadingMore ? (
-              <ActivityIndicator color={colors.primary} style={{ padding: 12 }} />
-            ) : null
+            loadingMore ? <ActivityIndicator color={colors.primary} style={{ padding: 12 }} /> : null
           }
         />
+
+        {/* Edit/Reply bar */}
+        {(editingMessage || replyingTo) && (
+          <View style={[styles.contextBar, { backgroundColor: colors.muted, borderTopColor: colors.border }]}>
+            <View style={styles.contextContent}>
+              <Feather name={editingMessage ? "edit-2" : "corner-up-left"} size={14} color={colors.primary} />
+              <Text style={[styles.contextLabel, { color: colors.primary }]}>
+                {editingMessage ? "Editing message" : `Replying to ${friend?.displayName}`}
+              </Text>
+            </View>
+            <TouchableOpacity onPress={editingMessage ? cancelEdit : cancelReply}>
+              <Feather name="x" size={18} color={colors.mutedForeground} />
+            </TouchableOpacity>
+          </View>
+        )}
 
         <View
           style={[
@@ -354,15 +419,12 @@ export default function ChatScreen() {
           ]}
         >
           <TextInput
+            ref={inputRef}
             style={[
               styles.textInput,
-              {
-                color: colors.foreground,
-                backgroundColor: colors.muted,
-                borderColor: colors.border,
-              },
+              { color: colors.foreground, backgroundColor: colors.muted, borderColor: colors.border },
             ]}
-            placeholder="Message..."
+            placeholder={editingMessage ? "Edit message..." : "Message..."}
             placeholderTextColor={colors.mutedForeground}
             value={text}
             onChangeText={handleTextChange}
@@ -383,7 +445,7 @@ export default function ChatScreen() {
             {sending ? (
               <ActivityIndicator color="#fff" size="small" />
             ) : (
-              <Feather name="send" size={18} color={text.trim() ? "#fff" : colors.mutedForeground} />
+              <Feather name={editingMessage ? "check" : "send"} size={18} color={text.trim() ? "#fff" : colors.mutedForeground} />
             )}
           </TouchableOpacity>
         </View>
@@ -411,6 +473,16 @@ const styles = StyleSheet.create({
   messageList: { paddingVertical: 12, gap: 4 },
   typingRow: { paddingHorizontal: 16, paddingVertical: 4 },
   typingText: { fontSize: 13, fontStyle: "italic", fontFamily: "Inter_400Regular" },
+  contextBar: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+    borderTopWidth: StyleSheet.hairlineWidth,
+    gap: 8,
+  },
+  contextContent: { flex: 1, flexDirection: "row", alignItems: "center", gap: 6 },
+  contextLabel: { fontSize: 13, fontFamily: "Inter_500Medium", flex: 1 },
   inputBar: {
     flexDirection: "row",
     alignItems: "flex-end",

@@ -2,7 +2,7 @@ import { Router } from "express";
 import { db, usersTable, messagesTable, messageReactionsTable } from "@workspace/db";
 import { eq, and, or, lt, desc, inArray } from "drizzle-orm";
 import { requireAuth, type AuthRequest } from "../lib/auth";
-import { getUserPushTokens, sendPushNotification } from "./pushTokens";
+import { pushIfOffline } from "./pushTokens";
 import {
   GetMessagesParams,
   GetMessagesQueryParams,
@@ -261,21 +261,18 @@ router.post("/messages/:friendId", requireAuth, async (req: AuthRequest, res): P
     io.to(`user:${userId}`).emit("new_message", { message: formatted });
   }
 
-  // Push notification for offline recipients
+  // Push notification for offline recipients only
   const [senderUser] = await db
     .select({ displayName: usersTable.displayName })
     .from(usersTable)
     .where(eq(usersTable.id, userId))
     .limit(1);
 
-  const recipientTokens = getUserPushTokens(params.data.friendId);
-  if (recipientTokens.length > 0) {
-    sendPushNotification(recipientTokens, {
-      title: senderUser?.displayName ?? "New message",
-      body: formatted.content || "📎 Attachment",
-      data: { friendId: userId, screen: "chat" },
-    });
-  }
+  pushIfOffline(params.data.friendId, {
+    title: senderUser?.displayName ?? "New message",
+    body: formatted.content || "📎 Attachment",
+    data: { friendId: userId, screen: "chat" },
+  });
 
   res.status(201).json(formatted);
 });

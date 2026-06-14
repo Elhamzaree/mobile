@@ -6,7 +6,9 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Modal,
   Platform,
+  ScrollView,
   StyleSheet,
   Text,
   TextInput,
@@ -32,6 +34,15 @@ interface GroupMessage {
   sender: { id: number; displayName: string; avatarUrl: string | null };
 }
 
+interface Member {
+  id: number;
+  displayName: string;
+  username: string;
+  avatarUrl: string | null;
+  isOnline: boolean;
+  role: string;
+}
+
 interface Group {
   id: number;
   name: string;
@@ -39,7 +50,7 @@ interface Group {
   avatarUrl: string | null;
   isAnnouncement: boolean;
   createdBy: number;
-  members: { id: number; displayName: string; username: string; avatarUrl: string | null; isOnline: boolean; role: string }[];
+  members: Member[];
   createdAt: string;
 }
 
@@ -57,6 +68,7 @@ export default function GroupChatScreen() {
   const [loading, setLoading] = useState(true);
   const [text, setText] = useState("");
   const [sending, setSending] = useState(false);
+  const [showMembers, setShowMembers] = useState(false);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
@@ -175,14 +187,11 @@ export default function GroupChatScreen() {
 
   return (
     <View style={[styles.container, { backgroundColor: colors.background }]}>
+      {/* Header */}
       <View
         style={[
           styles.header,
-          {
-            paddingTop: topPad + 8,
-            backgroundColor: colors.background,
-            borderBottomColor: colors.border,
-          },
+          { paddingTop: topPad + 8, backgroundColor: colors.background, borderBottomColor: colors.border },
         ]}
       >
         <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
@@ -197,8 +206,16 @@ export default function GroupChatScreen() {
             {group?.members?.length ?? "..."} members
           </Text>
         </View>
+        {/* Members button */}
+        <TouchableOpacity
+          style={[styles.membersBtn, { backgroundColor: colors.muted }]}
+          onPress={() => setShowMembers(true)}
+        >
+          <Feather name="users" size={18} color={colors.primary} />
+        </TouchableOpacity>
       </View>
 
+      {/* Messages */}
       <KeyboardAvoidingView style={styles.flex} behavior="padding" keyboardVerticalOffset={0}>
         <FlatList
           data={messages}
@@ -225,11 +242,7 @@ export default function GroupChatScreen() {
           <TextInput
             style={[
               styles.textInput,
-              {
-                color: colors.foreground,
-                backgroundColor: colors.muted,
-                borderColor: colors.border,
-              },
+              { color: colors.foreground, backgroundColor: colors.muted, borderColor: colors.border },
             ]}
             placeholder="Message group..."
             placeholderTextColor={colors.mutedForeground}
@@ -241,10 +254,7 @@ export default function GroupChatScreen() {
           <TouchableOpacity
             style={[
               styles.sendBtn,
-              {
-                backgroundColor: text.trim() ? colors.primary : colors.muted,
-                opacity: sending ? 0.6 : 1,
-              },
+              { backgroundColor: text.trim() ? colors.primary : colors.muted, opacity: sending ? 0.6 : 1 },
             ]}
             onPress={handleSend}
             disabled={!text.trim() || sending}
@@ -257,6 +267,49 @@ export default function GroupChatScreen() {
           </TouchableOpacity>
         </View>
       </KeyboardAvoidingView>
+
+      {/* Members modal */}
+      <Modal
+        visible={showMembers}
+        animationType="slide"
+        presentationStyle="pageSheet"
+        onRequestClose={() => setShowMembers(false)}
+      >
+        <View style={[styles.modalContainer, { backgroundColor: colors.background }]}>
+          <View style={[styles.modalHeader, { borderBottomColor: colors.border }]}>
+            <Text style={[styles.modalTitle, { color: colors.foreground }]}>
+              Members ({group?.members?.length ?? 0})
+            </Text>
+            <TouchableOpacity onPress={() => setShowMembers(false)} style={styles.modalClose}>
+              <Feather name="x" size={22} color={colors.foreground} />
+            </TouchableOpacity>
+          </View>
+          <ScrollView contentContainerStyle={styles.membersList}>
+            {group?.members?.map((member) => (
+              <View key={member.id} style={[styles.memberRow, { borderBottomColor: colors.border }]}>
+                <Avatar uri={member.avatarUrl} name={member.displayName} size={42} online={member.isOnline} />
+                <View style={styles.memberInfo}>
+                  <Text style={[styles.memberName, { color: colors.foreground }]}>{member.displayName}</Text>
+                  <Text style={[styles.memberUsername, { color: colors.mutedForeground }]}>@{member.username}</Text>
+                </View>
+                {member.role === "admin" && (
+                  <View style={[styles.roleBadge, { backgroundColor: colors.primary + "22" }]}>
+                    <Text style={[styles.roleText, { color: colors.primary }]}>Admin</Text>
+                  </View>
+                )}
+                {member.role === "moderator" && (
+                  <View style={[styles.roleBadge, { backgroundColor: "#f59e0b22" }]}>
+                    <Text style={[styles.roleText, { color: "#f59e0b" }]}>Mod</Text>
+                  </View>
+                )}
+                {member.isOnline && (
+                  <View style={styles.onlineDot} />
+                )}
+              </View>
+            ))}
+          </ScrollView>
+        </View>
+      </Modal>
     </View>
   );
 }
@@ -277,6 +330,7 @@ const styles = StyleSheet.create({
   headerInfo: { flex: 1 },
   headerName: { fontSize: 16, fontFamily: "Inter_600SemiBold" },
   headerSub: { fontSize: 12, fontFamily: "Inter_400Regular" },
+  membersBtn: { width: 36, height: 36, borderRadius: 18, alignItems: "center", justifyContent: "center" },
   list: { paddingVertical: 12, gap: 8 },
   msgRow: {
     flexDirection: "row",
@@ -319,5 +373,41 @@ const styles = StyleSheet.create({
     borderRadius: 21,
     alignItems: "center",
     justifyContent: "center",
+  },
+  // Modal
+  modalContainer: { flex: 1 },
+  modalHeader: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    paddingHorizontal: 20,
+    paddingVertical: 16,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+  },
+  modalTitle: { fontSize: 18, fontFamily: "Inter_600SemiBold" },
+  modalClose: { width: 36, height: 36, alignItems: "center", justifyContent: "center" },
+  membersList: { paddingVertical: 8 },
+  memberRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    paddingHorizontal: 20,
+    paddingVertical: 12,
+    borderBottomWidth: StyleSheet.hairlineWidth,
+    gap: 12,
+  },
+  memberInfo: { flex: 1 },
+  memberName: { fontSize: 15, fontFamily: "Inter_600SemiBold" },
+  memberUsername: { fontSize: 13, fontFamily: "Inter_400Regular", marginTop: 1 },
+  roleBadge: {
+    borderRadius: 8,
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+  },
+  roleText: { fontSize: 11, fontFamily: "Inter_600SemiBold" },
+  onlineDot: {
+    width: 8,
+    height: 8,
+    borderRadius: 4,
+    backgroundColor: "#22c55e",
   },
 });

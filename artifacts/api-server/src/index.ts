@@ -5,6 +5,7 @@ import { logger } from "./lib/logger";
 import { verifyToken } from "./lib/auth";
 import { db, usersTable, groupMembersTable, groupsTable, statusesTable, callsTable } from "@workspace/db";
 import { eq, lt } from "drizzle-orm";
+import { userSockets } from "./lib/connectedUsers";
 
 const rawPort = process.env["PORT"];
 
@@ -35,9 +36,6 @@ const io = new SocketIOServer(httpServer, {
 
 // Make io accessible to route handlers
 app.set("io", io);
-
-// Track connected users: userId -> Set of socket IDs
-const userSockets = new Map<number, Set<string>>();
 
 // Track active calls: callId -> metadata
 const activeCalls = new Map<string, {

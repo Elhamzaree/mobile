@@ -78,7 +78,7 @@ async function apiFetch(path: string, options?: RequestInit) {
   return json;
 }
 
-async function registerPushToken(token: string) {
+async function registerPushToken(authToken: string) {
   if (Platform.OS === "web") return;
   try {
     const { default: Notifications } = await import("expo-notifications");
@@ -93,8 +93,28 @@ async function registerPushToken(token: string) {
     const tokenData = await Notifications.getExpoPushTokenAsync();
     await apiFetch("/api/push-tokens", {
       method: "POST",
-      headers: { Authorization: `Bearer ${token}` },
+      headers: { Authorization: `Bearer ${authToken}` },
       body: JSON.stringify({ token: tokenData.data }),
+    });
+
+    // Set notification handler for foreground display
+    Notifications.setNotificationHandler({
+      handleNotification: async () => ({
+        shouldShowAlert: true,
+        shouldPlaySound: true,
+        shouldSetBadge: false,
+        shouldShowBanner: true,
+        shouldShowList: true,
+      }),
+    });
+
+    // Handle notification tap — deep-link to the relevant chat
+    Notifications.addNotificationResponseReceivedListener((response) => {
+      const data = response.notification.request.content.data as Record<string, unknown>;
+      if (data?.friendId) {
+        const { router } = require("expo-router");
+        router.push(`/chat/${data.friendId}`);
+      }
     });
   } catch {
     // Non-critical: push token registration failure should not block login

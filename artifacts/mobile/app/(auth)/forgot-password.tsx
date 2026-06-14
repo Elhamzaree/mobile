@@ -26,9 +26,24 @@ export default function ForgotPasswordScreen() {
   async function handleSubmit() {
     if (!email.trim()) return;
     setLoading(true);
-    await new Promise((resolve) => setTimeout(resolve, 1200));
-    setLoading(false);
-    setSent(true);
+    try {
+      const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}`;
+      const res = await fetch(`${API_BASE}/api/auth/forgot-password`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ email: email.trim() }),
+      });
+      if (!res.ok) {
+        const json = await res.json().catch(() => ({}));
+        throw new Error((json as { error?: string }).error ?? "Request failed");
+      }
+      setSent(true);
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : "Something went wrong";
+      Alert.alert("Error", msg);
+    } finally {
+      setLoading(false);
+    }
   }
 
   return (

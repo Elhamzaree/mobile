@@ -2,13 +2,26 @@ import { Router } from "express";
 import { requireAuth, type AuthRequest } from "../lib/auth";
 import { db } from "@workspace/db";
 import { sql } from "drizzle-orm";
+import { isUserOnline } from "../lib/connectedUsers";
 
 const router = Router();
 
-// In-memory store for push tokens (per user session).
-// For production scale, persist to DB. Using a simple Map here to avoid
-// needing a schema migration — tokens are re-registered on each login.
-const pushTokens = new Map<number, string[]>();
+// Initialize push_tokens table on startup
+async function initPushTokensTable() {
+  try {
+    await db.execute(sql`
+      CREATE TABLE IF NOT EXISTS push_tokens (
+        user_id INTEGER NOT NULL,
+        token TEXT NOT NULL,
+        created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+        PRIMARY KEY (user_id, token)
+      )
+    `);
+  } catch {
+    // Non-critical if table already exists
+  }
+}
+initPushTokensTable();
 
 // POST /push-tokens — register an Expo push token for the current user
 router.post("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
@@ -19,9 +32,13 @@ router.post("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<
   }
 
   const userId = req.userId!;
-  const existing = pushTokens.get(userId) ?? [];
-  if (!existing.includes(token)) {
-    pushTokens.set(userId, [...existing, token]);
+  try {
+    await db.execute(sql`
+      INSERT INTO push_tokens (user_id, token) VALUES (${userId}, ${token})
+      ON CONFLICT (user_id, token) DO NOTHING
+    `);
+  } catch {
+    // ignore
   }
 
   res.json({ success: true });
@@ -31,20 +48,29 @@ router.post("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<
 router.delete("/push-tokens", requireAuth, async (req: AuthRequest, res): Promise<void> => {
   const { token } = req.body;
   const userId = req.userId!;
-  if (token) {
-    const existing = pushTokens.get(userId) ?? [];
-    pushTokens.set(userId, existing.filter((t) => t !== token));
-  } else {
-    pushTokens.delete(userId);
+  try {
+    if (token) {
+      await db.execute(sql`DELETE FROM push_tokens WHERE user_id = ${userId} AND token = ${token}`);
+    } else {
+      await db.execute(sql`DELETE FROM push_tokens WHERE user_id = ${userId}`);
+    }
+  } catch {
+    // ignore
   }
   res.json({ success: true });
 });
 
-// Helper exported for use by socket/message handlers to send pushes
-export function getUserPushTokens(userId: number): string[] {
-  return pushTokens.get(userId) ?? [];
+// Get tokens for a user (for push delivery)
+export async function getUserPushTokens(userId: number): Promise<string[]> {
+  try {
+    const rows = await db.execute(sql`SELECT token FROM push_tokens WHERE user_id = ${userId}`);
+    return (rows as { rows: { token: string }[] }).rows.map((r) => r.token);
+  } catch {
+    return [];
+  }
 }
 
+// Send Expo push notifications (fire-and-forget)
 export async function sendPushNotification(tokens: string[], payload: {
   title: string;
   body: string;
@@ -56,12 +82,29 @@ export async function sendPushNotification(tokens: string[], payload: {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(
-        tokens.map((to) => ({ to, title: payload.title, body: payload.body, data: payload.data ?? {} }))
+        tokens.map((to) => ({
+          to,
+          title: payload.title,
+          body: payload.body,
+          data: payload.data ?? {},
+          sound: "default",
+          priority: "high",
+        }))
       ),
     });
   } catch {
     // Non-critical
   }
+}
+
+// Check if user is offline and send push if so
+export async function pushIfOffline(
+  recipientId: number,
+  payload: { title: string; body: string; data?: Record<string, unknown> }
+) {
+  if (isUserOnline(recipientId)) return; // skip if online — they'll get the socket event
+  const tokens = await getUserPushTokens(recipientId);
+  await sendPushNotification(tokens, payload);
 }
 
 export default router;
