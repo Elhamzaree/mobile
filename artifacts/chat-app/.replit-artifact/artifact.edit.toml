@@ -1,0 +1,17 @@
+kind = "web"
+previewPath = "/"
+title = "ElhamChat"
+version = "1.0.0"
+id = "chat-app-elham-main-001"
+
+[[services]]
+localPort = 8081
+name = "web"
+paths = ["/"]
+
+[services.env]
+PORT = "8081"
+BASE_PATH = "/"
+
+[services.development]
+run = "pnpm --filter @workspace/chat-app run dev"
