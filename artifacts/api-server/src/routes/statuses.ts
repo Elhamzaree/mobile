@@ -5,6 +5,7 @@ import {
 } from "@workspace/db";
 import { eq, and, or, gt, lt, inArray, notInArray, desc, sql } from "drizzle-orm";
 import { requireAuth, type AuthRequest } from "../lib/auth";
+import { pushIfOffline } from "./pushTokens";
 
 const router = Router();
 router.use(requireAuth);
@@ -207,12 +208,26 @@ router.post("/statuses/:id/view", async (req: AuthRequest, res): Promise<void> =
       .where(eq(statusesTable.id, statusId))
       .returning({ viewCount: statusesTable.viewCount });
 
-    // Notify status owner
     const newCount = updated?.viewCount ?? status.viewCount + 1;
+
+    // Notify status owner via socket
     const io = req.app.get("io");
     if (io) {
       io.to(`user:${status.userId}`).emit("status:viewed", { statusId, viewerId: req.userId!, viewCount: newCount });
     }
+
+    // Push notification to status owner if offline
+    const [viewer] = await db
+      .select({ displayName: usersTable.displayName })
+      .from(usersTable)
+      .where(eq(usersTable.id, req.userId!))
+      .limit(1);
+    pushIfOffline(status.userId, {
+      title: "Status Viewed",
+      body: `${viewer?.displayName ?? "Someone"} viewed your status`,
+      data: { type: "status_viewed", statusId },
+    });
+
     res.json({ viewCount: newCount });
   } else {
     res.json({ viewCount: status.viewCount });
@@ -262,13 +277,19 @@ router.post("/statuses/:id/react", async (req: AuthRequest, res): Promise<void> 
     await db.insert(statusReactionsTable).values({ statusId, userId: req.userId!, emoji });
   }
 
-  // Notify status owner
+  // Notify status owner via socket + push
   const io = req.app.get("io");
-  if (io) {
-    const [status] = await db.select({ userId: statusesTable.userId }).from(statusesTable).where(eq(statusesTable.id, statusId)).limit(1);
-    if (status && status.userId !== req.userId) {
-      io.to(`user:${status.userId}`).emit("status:reaction", { statusId, userId: req.userId!, emoji });
+  const [statusRow] = await db.select({ userId: statusesTable.userId }).from(statusesTable).where(eq(statusesTable.id, statusId)).limit(1);
+  if (statusRow && statusRow.userId !== req.userId) {
+    if (io) {
+      io.to(`user:${statusRow.userId}`).emit("status:reaction", { statusId, userId: req.userId!, emoji });
     }
+    const [reactor] = await db.select({ displayName: usersTable.displayName }).from(usersTable).where(eq(usersTable.id, req.userId!)).limit(1);
+    pushIfOffline(statusRow.userId, {
+      title: "Status Reaction",
+      body: `${reactor?.displayName ?? "Someone"} reacted ${emoji} to your status`,
+      data: { type: "status_reaction", statusId },
+    });
   }
 
   res.json({ success: true });

@@ -179,6 +179,23 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    // Unregister push token before clearing session
+    if (Platform.OS !== "web") {
+      try {
+        const currentToken = await secureGet(TOKEN_KEY);
+        const { default: Notifications } = await import("expo-notifications");
+        const tokenData = await Notifications.getExpoPushTokenAsync().catch(() => null);
+        if (tokenData?.data && currentToken) {
+          await apiFetch("/api/push-tokens", {
+            method: "DELETE",
+            headers: { Authorization: `Bearer ${currentToken}` },
+            body: JSON.stringify({ token: tokenData.data }),
+          }).catch(() => {});
+        }
+      } catch {
+        // Non-critical
+      }
+    }
     await secureDelete(TOKEN_KEY);
     setState({ token: null, user: null, isLoading: false });
   }, []);

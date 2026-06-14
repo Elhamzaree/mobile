@@ -12,6 +12,7 @@ import {
   UnblockUserParams,
 } from "@workspace/api-zod";
 import { formatUserSummary, areFriends, isEitherBlocked } from "../lib/userHelpers";
+import { pushIfOffline } from "./pushTokens";
 
 const router = Router();
 
@@ -164,6 +165,13 @@ router.post("/friends/requests", requireAuth, async (req: AuthRequest, res): Pro
 
   const [fromUser] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
 
+  // Push notification to the recipient (fire-and-forget)
+  pushIfOffline(toUserId, {
+    title: "New Friend Request",
+    body: `${fromUser?.displayName ?? "Someone"} sent you a friend request`,
+    data: { type: "friend_request", fromUserId: userId },
+  });
+
   res.status(201).json({
     id: request.id,
     fromUser: formatUserSummary(fromUser, userId),
@@ -208,6 +216,14 @@ router.post("/friends/requests/:requestId/accept", requireAuth, async (req: Auth
 
   // Create friendship (bidirectional - one row for easy lookup)
   await db.insert(friendsTable).values({ userId: request.fromUserId, friendId: userId });
+
+  // Push notification to the original sender (fire-and-forget)
+  const [accepter] = await db.select().from(usersTable).where(eq(usersTable.id, userId)).limit(1);
+  pushIfOffline(request.fromUserId, {
+    title: "Friend Request Accepted",
+    body: `${accepter?.displayName ?? "Someone"} accepted your friend request`,
+    data: { type: "friend_accepted", friendId: userId },
+  });
 
   res.json({ success: true, message: "Friend request accepted" });
 });

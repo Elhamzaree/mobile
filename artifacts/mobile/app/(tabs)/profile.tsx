@@ -1,4 +1,5 @@
 import { Feather } from "@expo/vector-icons";
+import * as ImagePicker from "expo-image-picker";
 import { LinearGradient } from "expo-linear-gradient";
 import { router } from "expo-router";
 import React, { useState } from "react";
@@ -19,18 +20,71 @@ import { useAuth } from "@/contexts/AuthContext";
 import { useApi } from "@/hooks/useApi";
 import { useColors } from "@/hooks/useColors";
 
+const API_BASE = `https://${process.env.EXPO_PUBLIC_DOMAIN}`;
+
 export default function ProfileScreen() {
   const colors = useColors();
   const insets = useSafeAreaInsets();
-  const { user, logout, updateUser } = useAuth();
+  const { user, logout, updateUser, token } = useAuth();
   const { apiFetch } = useApi();
 
   const [editing, setEditing] = useState(false);
   const [displayName, setDisplayName] = useState(user?.displayName ?? "");
   const [statusText, setStatusText] = useState(user?.statusText ?? "");
   const [saving, setSaving] = useState(false);
+  const [uploadingAvatar, setUploadingAvatar] = useState(false);
 
   const topPad = Platform.OS === "web" ? 67 : insets.top;
+
+  async function handleAvatarUpload() {
+    if (Platform.OS === "web") {
+      Alert.alert("Not supported", "Avatar upload is not available on web.");
+      return;
+    }
+    const permResult = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permResult.granted) {
+      Alert.alert("Permission required", "Allow photo library access to change your avatar.");
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ImagePicker.MediaTypeOptions.Images,
+      allowsEditing: true,
+      aspect: [1, 1],
+      quality: 0.8,
+    });
+    if (result.canceled || !result.assets[0]) return;
+
+    const asset = result.assets[0];
+    setUploadingAvatar(true);
+    try {
+      const filename = asset.uri.split("/").pop() ?? "avatar.jpg";
+      const fileResponse = await fetch(asset.uri);
+      const blob = await fileResponse.blob();
+
+      const uploadRes = await fetch(`${API_BASE}/api/storage/uploads/file`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": asset.mimeType ?? "image/jpeg",
+          "X-File-Name": encodeURIComponent(filename),
+        },
+        body: blob,
+      });
+      if (!uploadRes.ok) throw new Error("Upload failed");
+      const { objectPath } = await uploadRes.json();
+      const avatarUrl = `${API_BASE}/api/storage${objectPath}`;
+
+      const updated = await apiFetch<typeof user>("/api/auth/me/profile", {
+        method: "PATCH",
+        body: JSON.stringify({ avatarUrl }),
+      });
+      if (updated) updateUser(updated as any);
+    } catch (e: unknown) {
+      Alert.alert("Error", e instanceof Error ? e.message : "Failed to upload avatar");
+    } finally {
+      setUploadingAvatar(false);
+    }
+  }
 
   async function handleSave() {
     setSaving(true);
@@ -81,7 +135,18 @@ export default function ProfileScreen() {
           style={styles.heroGradient}
         >
           <View style={styles.avatarRow}>
-            <Avatar uri={user.avatarUrl} name={user.displayName} size={88} />
+            <TouchableOpacity onPress={handleAvatarUpload} disabled={uploadingAvatar} style={styles.avatarContainer}>
+              <Avatar uri={user.avatarUrl} name={user.displayName} size={88} />
+              {uploadingAvatar ? (
+                <View style={styles.avatarOverlay}>
+                  <ActivityIndicator color="#fff" size="small" />
+                </View>
+              ) : (
+                <View style={styles.avatarEditBadge}>
+                  <Feather name="camera" size={14} color="#fff" />
+                </View>
+              )}
+            </TouchableOpacity>
             <View style={styles.heroText}>
               <Text style={styles.heroName}>{user.displayName}</Text>
               <Text style={styles.heroUsername}>@{user.username}</Text>
@@ -197,6 +262,31 @@ const styles = StyleSheet.create({
     padding: 24,
   },
   avatarRow: { flexDirection: "row", alignItems: "center", gap: 16 },
+  avatarContainer: { position: "relative" },
+  avatarOverlay: {
+    position: "absolute",
+    top: 0,
+    left: 0,
+    right: 0,
+    bottom: 0,
+    borderRadius: 44,
+    backgroundColor: "rgba(0,0,0,0.5)",
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  avatarEditBadge: {
+    position: "absolute",
+    bottom: 2,
+    right: 2,
+    width: 24,
+    height: 24,
+    borderRadius: 12,
+    backgroundColor: "rgba(0,0,0,0.6)",
+    alignItems: "center",
+    justifyContent: "center",
+    borderWidth: 1.5,
+    borderColor: "#fff",
+  },
   heroText: { flex: 1, gap: 4 },
   heroName: { fontSize: 22, fontFamily: "Inter_700Bold", color: "#fff" },
   heroUsername: { fontSize: 14, fontFamily: "Inter_400Regular", color: "rgba(255,255,255,0.7)" },
