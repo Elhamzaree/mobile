@@ -1,0 +1,187 @@
+Prompt:
+
+
+Build a fully functional, modern, secure, global web-based social chat application with a clean and simple UI inspired by modern messaging apps like WhatsApp and Telegram but with a unique lightweight design.
+
+
+
+The application must be deployable on Netlify for frontend hosting and use a backend service (Firebase or Node.js compatible API).
+
+🔥 CORE REQUIREMENTS (NO MISSING FEATURE)
+
+
+1. Authentication & Security
+Secure email + password login system
+
+Password hashing and encryption
+
+Session management using secure tokens (JWT or Firebase Auth)
+
+Email verification before account activation
+
+Rate limiting for login attempts (anti brute-force)
+
+Secure API endpoints
+
+Protect all user data with authentication middleware
+
+2. User System
+User registration with profile (name, photo, status)
+
+Unique username system
+
+Search users globally
+
+Online / offline status indicator
+
+Last seen timestamp
+
+3. Friend System (Core Feature)
+Send friend request
+
+Accept / reject friend request
+
+Cancel sent request
+
+Remove friend
+
+Block / unblock users
+
+Blocked users cannot:
+
+send messages
+
+see profile
+
+send friend requests again
+
+4. Chat System (Real-time)
+One-to-one private messaging only between accepted friends
+
+Real-time message delivery (instant updates)
+
+Message timestamps
+
+Message read/unread status
+
+Typing indicator
+
+Auto scroll chat updates
+
+5. Message Features
+Send text messages
+
+Delete message (delete for self and optionally for both users)
+
+Edit message (optional but preferred)
+
+Message history stored securely in database
+
+6. Security & Privacy Layer
+Only friends can chat
+
+No random user messaging allowed
+
+Block system overrides all communication
+
+Secure API validation on every request
+
+Prevent unauthorized access to chats
+
+Protect against spam and fake requests
+
+7. UI/UX Design
+Minimal, modern, lightweight UI (Frisbee style)
+
+Mobile responsive design
+
+Fast loading interface
+
+Clean chat bubbles
+
+Dark mode support (optional but recommended)
+
+Simple navigation:
+
+Login page
+
+Home (friends list)
+
+Chat page
+
+Profile page
+
+8. Backend Logic
+API-based architecture
+
+Real-time communication system
+
+Database structure for:
+
+users
+
+messages
+
+friend requests
+
+blocked users
+
+9. Database (Required Structure)
+Users collection/table
+
+Friends relationship table
+
+Messages collection/table
+
+Friend requests collection
+
+Block list table
+
+10. Deployment Requirements
+Frontend deployable on Netlify
+
+Backend compatible with Firebase or Node.js hosting
+
+Environment variables supported
+
+Production-ready build structure
+
+⚡ PERFORMANCE REQUIREMENTS
+Fast response time
+
+Optimized queries
+
+Lightweight frontend
+
+Scalable backend architecture
+
+❌ MUST NOT MISS
+No missing friend system
+
+No missing block system
+
+No insecure authentication
+
+No public chat without permission
+
+No data leakage between users
+
+🎯 FINAL GOAL
+
+
+A fully secure, global, real-time social chat platform where users:
+
+register safely
+
+add friends
+
+chat privately
+
+block unwanted users
+
+and interact in a clean modern UI
+
+💡 NOTE (IMPORTANT)
+
+
+This is not just a chat app — it is a secure social network messaging system prototype.

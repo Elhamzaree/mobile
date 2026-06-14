@@ -1,0 +1,14 @@
+uploads = []
+generated = []
+
+[[outputs]]
+id = "yKOb1bOCnyHbAZHvAzWPh"
+uri = "file://netlify-deploy.zip"
+type = "unspecified"
+title = "ElhamChat — Netlify Deploy (Fixed)"
+
+[[outputs]]
+id = "xdKTnjDmHbzX1PTKmM71j"
+uri = "file://ElhamChat.tar.gz"
+type = "unspecified"
+title = "ElhamChat - Updated Project (Latest)"
